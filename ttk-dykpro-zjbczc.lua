@@ -7,18 +7,24 @@
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 local cloneref = cloneref or function(obj) return obj end
 
--- ==================== 1. 环境初始化区 ====================
+local CONFIG = {
+    BG_IMAGE = "https://img.remit.ee/api/file/BQACAgUAAyEGAASHRsPbAAEYcuNqcNpzx1IsMK5hKOjui4TpOy1n_wACaCMAApvPiVcPJw_0x-DN_j0E.png",
+    BG_TRANSPARENCY = 0.15,
+    WINDOW_WIDTH = 560,
+    WINDOW_HEIGHT = 420,
+}
+
+local DEFAULT_BG_IMAGE = CONFIG.BG_IMAGE
+
 local Players = cloneref(game:GetService("Players"))
 local RunService = cloneref(game:GetService("RunService"))
 local ReplicatedStorage = cloneref(game:GetService("ReplicatedStorage"))
 local CollectionService = cloneref(game:GetService("CollectionService"))
 local UserInputService = cloneref(game:GetService("UserInputService"))
 local CoreGui = cloneref(game:GetService("CoreGui"))
-local Lighting = cloneref(game:GetService("Lighting"))
 
 local player = Players.LocalPlayer
 
--- ==================== 2. 远程事件连接区 ====================
 local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 if remotes then
     local combat = remotes:FindFirstChild("Combat")
@@ -30,7 +36,6 @@ if remotes then
     end
 end
 
--- ==================== 3. 配置变量区 ====================
 local Config = {
     Enabled = false,
     AttackSpeed = 0.08,
@@ -40,13 +45,8 @@ local Config = {
     ESPEnabled = false,
     ESPTransparency = 0.5,
     UITransparency = 0.03,
-    BackgroundImage = "",
-    AcrylicEnabled = false,
-    AcrylicBlur = 0.5,
-    SnowEnabled = false,
 }
 
--- 运行时变量
 local lastAttackTime = 0
 local shotSequence = 0
 local currentTarget = "无"
@@ -59,11 +59,8 @@ local espActive = false
 local espObjects = {}
 local window = nil
 local authorNotified = {}
-local snowParticles = {}
-local snowRunning = false
-local acrylicEffect = nil
+local bgInput = nil
 
--- ==================== 4. 工具函数区 ====================
 local function safeDestroy(obj)
     if obj and obj.Parent then
         pcall(function() obj:Destroy() end)
@@ -74,7 +71,6 @@ local beamFolder = Instance.new("Folder")
 beamFolder.Name = "BulletTracers"
 beamFolder.Parent = workspace
 
--- ==================== 5. 游戏逻辑区 ====================
 local function getCurrentWeapon()
     local attrWeapon = player:GetAttribute("CurrentWeapon")
     if attrWeapon and typeof(attrWeapon) == "string" then return attrWeapon end
@@ -155,7 +151,6 @@ local function getClosestTarget()
                 end
             end
             if ownerId and typeof(ownerId) == "number" and ownerId ~= myUserId and bodyPartName then
-                -- 修复: 使用 if not 代替 continue
                 if not isFriend(ownerId) then
                     local dist = (root.Position - part.Position).Magnitude
                     if dist < closestDist and not hasWallBetween(root.Position, part.Position) then
@@ -174,7 +169,6 @@ local function getClosestTarget()
     return nil, nil, nil, nil
 end
 
--- ==================== 6. 弹道系统区 ====================
 local function cleanupBeams()
     local now = tick()
     local toRemove = {}
@@ -214,26 +208,21 @@ end
 
 local function createBulletBeam(origin, hitPos)
     cleanupBeams()
-    
     if #activeBeams >= maxBeams then
         local oldest = table.remove(activeBeams, 1)
         safeDestroy(oldest.Beam)
         safeDestroy(oldest.Att0)
         safeDestroy(oldest.Att1)
     end
-    
     local gradient = getAnimatedGradient()
-    
     local att0 = Instance.new("Attachment")
     att0.Position = Vector3.zero
     att0.Parent = workspace.Terrain
     att0.WorldPosition = origin
-    
     local att1 = Instance.new("Attachment")
     att1.Position = Vector3.zero
     att1.Parent = workspace.Terrain
     att1.WorldPosition = hitPos
-    
     local beam = Instance.new("Beam")
     beam.FaceCamera = true
     beam.Color = gradient
@@ -249,7 +238,6 @@ local function createBulletBeam(origin, hitPos)
     beam.Attachment0 = att0
     beam.Attachment1 = att1
     beam.Parent = beamFolder
-    
     table.insert(activeBeams, {
         Beam = beam,
         Att0 = att0,
@@ -258,7 +246,6 @@ local function createBulletBeam(origin, hitPos)
     })
 end
 
--- ==================== 7. 射击执行区 ====================
 local function performShot()
     if not WeaponFired or not MercHitClaim then return false end
     local weapon = getCurrentWeapon()
@@ -269,26 +256,20 @@ local function performShot()
     if not root then return false end
     local targetUserId, hitPos, direction, bodyPart = getClosestTarget()
     if not (targetUserId and hitPos and direction and bodyPart) then return false end
-    
     bodyPart = bodyParts[math.random(1, #bodyParts)]
-    
     local origin = root.Position
     shotSequence = shotSequence + 1
     Config.AttackCount = Config.AttackCount + 1
     currentTarget = tostring(targetUserId)
     currentBodyPart = bodyPart
-    
     WeaponFired:FireServer(weapon, origin, direction, targetUserId, shotSequence)
     MercHitClaim:FireServer(weapon, targetUserId, bodyPart, origin, direction, hitPos, shotSequence)
-    
     if Config.ShowBeam then
         createBulletBeam(origin, hitPos)
     end
-    
     return true
 end
 
--- ==================== 8. ESP系统 ====================
 local function clearESP()
     for _, obj in ipairs(espObjects) do
         safeDestroy(obj)
@@ -302,9 +283,7 @@ local function toggleESP(enabled)
         clearESP()
         return
     end
-    
     clearESP()
-    
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= player then
             local char = plr.Character
@@ -313,20 +292,17 @@ local function toggleESP(enabled)
                     if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
                         local isEnemy = plr.Team ~= player.Team
                         local color = isEnemy and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(0, 255, 255)
-                        
                         for _, face in ipairs({Enum.NormalId.Back, Enum.NormalId.Bottom, Enum.NormalId.Front, 
                                                Enum.NormalId.Left, Enum.NormalId.Right, Enum.NormalId.Top}) do
                             local sg = Instance.new("SurfaceGui")
                             sg.Face = face
                             sg.AlwaysOnTop = true
                             sg.Parent = part
-                            
                             local frame = Instance.new("Frame")
                             frame.Parent = sg
                             frame.BackgroundColor3 = color
                             frame.BackgroundTransparency = Config.ESPTransparency
                             frame.Size = UDim2.new(1, 0, 1, 0)
-                            
                             table.insert(espObjects, sg)
                             table.insert(espObjects, frame)
                         end
@@ -337,98 +313,6 @@ local function toggleESP(enabled)
     end
 end
 
--- ==================== 9. 毛玻璃效果系统 ====================
-local function toggleAcrylic(enabled, blurStrength)
-    Config.AcrylicEnabled = enabled
-    blurStrength = blurStrength or Config.AcrylicBlur or 0.5
-    
-    if window then
-        window:ToggleAcrylic(enabled)
-    end
-end
-
--- ==================== 10. 雪花效果系统 ====================
-local snowScreenGui = nil
-
-local function createSnowParticle()
-    local frame = Instance.new("Frame")
-    local size = math.random(3, 8)
-    frame.Size = UDim2.new(0, size, 0, size)
-    frame.Position = UDim2.new(math.random() / 1.5, 0, math.random() / 2, 0)
-    frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    frame.BackgroundTransparency = math.random(30, 70) / 100
-    frame.BorderSizePixel = 0
-    frame.Parent = snowScreenGui
-    
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(1, 0)
-    corner.Parent = frame
-    
-    local speed = 0.3 + math.random() * 1.5
-    local drift = (math.random() - 0.5) * 1.5
-    local rotationSpeed = (math.random() - 0.5) * 3
-    
-    return {
-        Frame = frame,
-        Speed = speed,
-        Drift = drift,
-        RotationSpeed = rotationSpeed,
-        XOffset = math.random() * 100,
-    }
-end
-
-local function toggleSnow(enabled)
-    Config.SnowEnabled = enabled
-    
-    if not enabled then
-        snowRunning = false
-        for _, data in ipairs(snowParticles) do
-            safeDestroy(data.Frame)
-        end
-        snowParticles = {}
-        if snowScreenGui then
-            safeDestroy(snowScreenGui)
-            snowScreenGui = nil
-        end
-        return
-    end
-    
-    snowScreenGui = Instance.new("ScreenGui")
-    snowScreenGui.Name = "TTK_SnowEffect"
-    snowScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    snowScreenGui.Parent = CoreGui
-    
-    for i = 1, 60 do
-        local particle = createSnowParticle()
-        table.insert(snowParticles, particle)
-    end
-    
-    snowRunning = true
-    
-    task.spawn(function()
-        while snowRunning do
-            for _, data in ipairs(snowParticles) do
-                if data.Frame and data.Frame.Parent then
-                    local x = data.Frame.Position.X.Scale + data.Drift * 0.002
-                    local y = data.Frame.Position.Y.Scale + 0.005 * data.Speed
-                    
-                    if y > 1 then
-                        y = 0
-                        x = math.random() / 1.5
-                    end
-                    if x > 1 then x = 0 end
-                    if x < 0 then x = 1 end
-                    
-                    data.Frame.Position = UDim2.new(x, 0, y, 0)
-                    data.Frame.Rotation = data.Frame.Rotation + data.RotationSpeed
-                end
-            end
-            task.wait(0.05)
-        end
-    end)
-end
-
--- ==================== 11. 作者进入检测系统 ====================
 local AUTHOR_NAME = "hsuhsb213211"
 
 local function notifyAuthorJoined(plrName)
@@ -436,21 +320,12 @@ local function notifyAuthorJoined(plrName)
         task.wait(0.5)
         if not window then return end
     end
-    
     if authorNotified[plrName] then return end
     authorNotified[plrName] = true
-    
     window:Notify({
         Title = "👑 作者进入游戏",
         Content = plrName .. " 进入了此游戏！",
         Duration = 8,
-    })
-    
-    task.wait(0.3)
-    window:Notify({
-        Title = "⭐ 欢迎作者！",
-        Content = "感谢使用 TTK DYKPRO",
-        Duration = 5,
     })
 end
 
@@ -470,14 +345,12 @@ Players.PlayerAdded:Connect(function(plr)
     end
 end)
 
--- ==================== 12. WindUI 界面构建 ====================
-
 local function CreateUI()
     window = WindUI:CreateWindow({
         Title = "TTK DYKPRO",
         Author = "RageBot + ESP",
         Folder = "TTK_DYKPRO",
-        Size = UDim2.new(0, 360, 0, 520),
+        Size = UDim2.new(0, CONFIG.WINDOW_WIDTH, 0, CONFIG.WINDOW_HEIGHT),
         Resizable = true,
         Transparent = false,
         AutoScale = true,
@@ -485,13 +358,12 @@ local function CreateUI()
             Height = 44,
             ButtonsType = "Default",
         },
-        Background = Color3.fromRGB(20, 20, 28),
+        Background = CONFIG.BG_IMAGE,
+        BackgroundTransparency = CONFIG.BG_TRANSPARENCY,
         KeySystem = nil,
         IgnoreAlerts = true,
-        Acrylic = false,
     })
 
-    -- ===== RageBot 标签页 =====
     local rageTab = window:Tab({
         Title = "RageBot",
         IconThemed = true,
@@ -567,7 +439,6 @@ local function CreateUI()
         ),
     })
 
-    -- ===== ESP 标签页 =====
     local espTab = window:Tab({
         Title = "ESP",
         IconThemed = true,
@@ -622,7 +493,6 @@ local function CreateUI()
         end,
     })
 
-    -- ===== UI美化 标签页 =====
     local uiTab = window:Tab({
         Title = "UI美化",
         IconThemed = true,
@@ -652,41 +522,41 @@ local function CreateUI()
         end,
     })
 
-    local acrylicToggle = uiSection:Toggle({
-        Title = "毛玻璃效果",
-        Desc = "启用UI背景模糊效果",
-        Value = Config.AcrylicEnabled,
-        Callback = function(value)
-            Config.AcrylicEnabled = value
-            toggleAcrylic(value)
-        end,
-    })
-
     uiSection:Slider({
-        Title = "模糊强度",
-        Desc = "调整毛玻璃模糊程度",
+        Title = "窗口宽度",
+        Desc = "调整窗口宽度",
         Value = {
-            Min = 0.1,
-            Max = 1,
-            Default = Config.AcrylicBlur,
+            Min = 300,
+            Max = 800,
+            Default = CONFIG.WINDOW_WIDTH,
         },
-        Step = 0.05,
+        Step = 10,
         IsTooltip = true,
         Callback = function(value)
-            Config.AcrylicBlur = value
-            if Config.AcrylicEnabled then
-                toggleAcrylic(true, value)
+            if window then
+                local currentSize = window.UIElements.Main.Size
+                window:SetSize(UDim2.new(0, value, 0, currentSize.Y.Offset))
+                CONFIG.WINDOW_WIDTH = value
             end
         end,
     })
 
-    local snowToggle = uiSection:Toggle({
-        Title = "雪花效果",
-        Desc = "启用飘雪特效",
-        Value = Config.SnowEnabled,
+    uiSection:Slider({
+        Title = "窗口高度",
+        Desc = "调整窗口高度",
+        Value = {
+            Min = 200,
+            Max = 600,
+            Default = CONFIG.WINDOW_HEIGHT,
+        },
+        Step = 10,
+        IsTooltip = true,
         Callback = function(value)
-            Config.SnowEnabled = value
-            toggleSnow(value)
+            if window then
+                local currentSize = window.UIElements.Main.Size
+                window:SetSize(UDim2.new(0, currentSize.X.Offset, 0, value))
+                CONFIG.WINDOW_HEIGHT = value
+            end
         end,
     })
 
@@ -696,20 +566,40 @@ local function CreateUI()
         Opened = true,
     })
 
-    local bgInput = bgSection:Input({
+    bgInput = bgSection:Input({
         Title = "背景图链接",
-        Desc = "输入图片URL或rbxassetid",
-        Placeholder = "rbxassetid://1234567890",
-        Value = Config.BackgroundImage,
+        Desc = "输入新链接覆盖当前背景图",
+        Placeholder = "https://example.com/image.png",
+        Value = "",
         Callback = function(value)
-            Config.BackgroundImage = value
-            if window and value ~= "" then
-                window:SetBackgroundImage(value)
-                window:SetBackgroundImageTransparency(Config.UITransparency)
+            if value and value ~= "" then
+                if window then
+                    window:SetBackgroundImage(value)
+                    window:SetBackgroundImageTransparency(CONFIG.BG_TRANSPARENCY)
+                    window:Notify({
+                        Title = "背景已更新",
+                        Content = "已更换为用户自定义背景图",
+                        Duration = 2,
+                    })
+                end
+            end
+        end,
+    })
+
+    bgSection:Button({
+        Title = "恢复默认背景",
+        Desc = "恢复为脚本默认背景图",
+        Callback = function()
+            if bgInput then
+                bgInput:Set("")
+            end
+            if window then
+                window:SetBackgroundImage(DEFAULT_BG_IMAGE)
+                window:SetBackgroundImageTransparency(CONFIG.BG_TRANSPARENCY)
                 window:Notify({
-                    Title = "背景已更新",
-                    Content = "自定义背景图已应用",
-                    Duration = 2,
+                    Title = "背景已恢复",
+                    Content = "已恢复默认背景图",
+                    Duration = 1.5,
                 })
             end
         end,
@@ -717,22 +607,22 @@ local function CreateUI()
 
     bgSection:Button({
         Title = "清除背景图",
-        Desc = "恢复默认背景",
+        Desc = "切换为纯色背景",
         Callback = function()
-            Config.BackgroundImage = ""
+            if bgInput then
+                bgInput:Set("")
+            end
             if window then
                 window:SetBackgroundImage("")
-                bgInput:Set("")
                 window:Notify({
                     Title = "背景已清除",
-                    Content = "已恢复默认背景",
+                    Content = "已切换为纯色背景",
                     Duration = 1.5,
                 })
             end
         end,
     })
 
-    -- ===== 更新统计函数 =====
     local function updateStatsDisplay()
         local desc = string.format(
             "武器: %s\n目标: %s | %s\n攻击次数: %d",
@@ -744,26 +634,22 @@ local function CreateUI()
         statsDisplay:SetDesc(desc)
     end
 
-    -- ===== 主循环 =====
     local statsUpdateTimer = 0
     local friendRefreshTimer = 0
     local espCheckTimer = 0
 
     RunService.Heartbeat:Connect(function()
         local dt = 0.016
-        
         statsUpdateTimer = statsUpdateTimer + dt
         if statsUpdateTimer >= 0.3 then
             statsUpdateTimer = 0
             updateStatsDisplay()
         end
-        
         cleanupTimer = cleanupTimer + dt
         if cleanupTimer >= 3 then
             cleanupTimer = 0
             cleanupBeams()
         end
-        
         if Config.IgnoreFriends then
             friendRefreshTimer = friendRefreshTimer + dt
             if friendRefreshTimer >= 10 then
@@ -771,7 +657,6 @@ local function CreateUI()
                 refreshFriendsCache()
             end
         end
-        
         if Config.ESPEnabled then
             espCheckTimer = espCheckTimer + dt
             if espCheckTimer >= 2 then
@@ -779,19 +664,15 @@ local function CreateUI()
                 toggleESP(true)
             end
         end
-        
         if not Config.Enabled then return end
         if not getCurrentWeapon() then return end
-        
         local currentTime = tick()
         if currentTime - lastAttackTime < Config.AttackSpeed then return end
-        
         if performShot() then
             lastAttackTime = currentTime
         end
     end)
 
-    -- ===== 角色重生清理 =====
     player.CharacterAdded:Connect(function()
         for _, data in ipairs(activeBeams) do
             safeDestroy(data.Beam)
@@ -801,18 +682,16 @@ local function CreateUI()
         activeBeams = {}
     end)
 
-    -- ===== 初始刷新 =====
     refreshFriendsCache()
     updateStatsDisplay()
-    
     task.wait(0.5)
     checkAuthorJoin()
-    
     window:SetBackgroundTransparency(Config.UITransparency)
 
     return window
 end
 
--- ==================== 13. 启动 ====================
 pcall(CreateUI)
-  
+
+
+

@@ -3,15 +3,14 @@
 ]]
 --a
 
-
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 local cloneref = cloneref or function(obj) return obj end
 
 local CONFIG = {
     BG_IMAGE = "https://img.remit.ee/api/file/BQACAgUAAyEGAASHRsPbAAEYcuNqcNpzx1IsMK5hKOjui4TpOy1n_wACaCMAApvPiVcPJw_0x-DN_j0E.png",
     BG_TRANSPARENCY = 0.15,
-    WINDOW_WIDTH = 560,
-    WINDOW_HEIGHT = 420,
+    WINDOW_WIDTH = 778,
+    WINDOW_HEIGHT = 765,
 }
 
 local DEFAULT_BG_IMAGE = CONFIG.BG_IMAGE
@@ -45,6 +44,28 @@ local Config = {
     ESPEnabled = false,
     ESPTransparency = 0.5,
     UITransparency = 0.03,
+    ESPBox = true,
+    ESPBoxColor = Color3.fromRGB(0, 255, 255),
+    ESPBoxThickness = 1.5,
+    ESPLine = true,
+    ESPLineColor = Color3.fromRGB(160, 32, 240),
+    ESPLineThickness = 1.5,
+    ESPName = true,
+    ESPNameColor = Color3.fromRGB(255, 255, 255),
+    ESPNameSize = 12,
+    ESPDistance = true,
+    ESPDistanceColor = Color3.fromRGB(255, 255, 255),
+    ESPDistanceSize = 11,
+    ESPBone = true,
+    ESPBoneColor = Color3.fromRGB(0, 255, 0),
+    ESPBoneThickness = 1.5,
+    ESPCount = true,
+    ESPCountColor = Color3.fromRGB(255, 255, 255),
+    ESPRenderDist = 500,
+    ESPColorType = "Static",
+    ESPDynamicSpeed = 1,
+    ESPTeamColor = false,
+    ESPRenderRate = 0.03,
 }
 
 local lastAttackTime = 0
@@ -56,10 +77,19 @@ local activeBeams = {}
 local maxBeams = 50
 local friendsCache = {}
 local espActive = false
-local espObjects = {}
 local window = nil
 local authorNotified = {}
 local bgInput = nil
+local espColorHue = 0
+
+local espDrawings = {
+    boxes = {},
+    lines = {},
+    names = {},
+    distances = {},
+    bones = {},
+    countText = nil,
+}
 
 local function safeDestroy(obj)
     if obj and obj.Parent then
@@ -270,11 +300,61 @@ local function performShot()
     return true
 end
 
-local function clearESP()
-    for _, obj in ipairs(espObjects) do
-        safeDestroy(obj)
+local function getEspColor(plr)
+    if Config.ESPColorType == "Dynamic" then
+        espColorHue = (espColorHue + 0.003 * Config.ESPDynamicSpeed) % 1
+        return Color3.fromHSV(espColorHue, 1, 1)
+    elseif Config.ESPColorType == "Team" then
+        if plr.Team == player.Team then
+            return Color3.fromRGB(0, 255, 0)
+        else
+            return Color3.fromRGB(255, 0, 0)
+        end
+    elseif Config.ESPColorType == "Rainbow" then
+        local hue = (tick() * 0.05 + plr.UserId * 0.001) % 1
+        return Color3.fromHSV(hue, 1, 1)
+    else
+        return Config.ESPBoxColor
     end
-    espObjects = {}
+end
+
+local function worldToScreen(pos)
+    local cam = workspace.CurrentCamera
+    local vec, onScreen = cam:WorldToViewportPoint(pos)
+    return Vector2.new(vec.X, vec.Y), onScreen
+end
+
+local function clearESP()
+    for _, obj in ipairs(espDrawings.boxes) do
+        pcall(function() obj.Visible = false end)
+        pcall(function() obj:Remove() end)
+    end
+    for _, obj in ipairs(espDrawings.lines) do
+        pcall(function() obj.Visible = false end)
+        pcall(function() obj:Remove() end)
+    end
+    for _, obj in ipairs(espDrawings.names) do
+        pcall(function() obj.Visible = false end)
+        pcall(function() obj:Remove() end)
+    end
+    for _, obj in ipairs(espDrawings.distances) do
+        pcall(function() obj.Visible = false end)
+        pcall(function() obj:Remove() end)
+    end
+    for _, obj in ipairs(espDrawings.bones) do
+        pcall(function() obj.Visible = false end)
+        pcall(function() obj:Remove() end)
+    end
+    if espDrawings.countText then
+        pcall(function() espDrawings.countText.Visible = false end)
+        pcall(function() espDrawings.countText:Remove() end)
+        espDrawings.countText = nil
+    end
+    espDrawings.boxes = {}
+    espDrawings.lines = {}
+    espDrawings.names = {}
+    espDrawings.distances = {}
+    espDrawings.bones = {}
 end
 
 local function toggleESP(enabled)
@@ -283,33 +363,236 @@ local function toggleESP(enabled)
         clearESP()
         return
     end
+end
+
+local function updateESP()
+    if not Config.ESPEnabled then
+        clearESP()
+        return
+    end
+
     clearESP()
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= player then
-            local char = plr.Character
-            if char then
-                for _, part in ipairs(char:GetChildren()) do
-                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-                        local isEnemy = plr.Team ~= player.Team
-                        local color = isEnemy and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(0, 255, 255)
-                        for _, face in ipairs({Enum.NormalId.Back, Enum.NormalId.Bottom, Enum.NormalId.Front, 
-                                               Enum.NormalId.Left, Enum.NormalId.Right, Enum.NormalId.Top}) do
-                            local sg = Instance.new("SurfaceGui")
-                            sg.Face = face
-                            sg.AlwaysOnTop = true
-                            sg.Parent = part
-                            local frame = Instance.new("Frame")
-                            frame.Parent = sg
-                            frame.BackgroundColor3 = color
-                            frame.BackgroundTransparency = Config.ESPTransparency
-                            frame.Size = UDim2.new(1, 0, 1, 0)
-                            table.insert(espObjects, sg)
-                            table.insert(espObjects, frame)
-                        end
+
+    local playersList = Players:GetPlayers()
+    local count = 0
+    local cam = workspace.CurrentCamera
+    local viewportSize = cam.ViewportSize
+    local playerChar = player.Character
+    local playerRoot = playerChar and playerChar:FindFirstChild("HumanoidRootPart")
+    local screenCenterX = viewportSize.X / 2
+
+    for _, plr in ipairs(playersList) do
+        if plr == player then continue end
+        local char = plr.Character
+        if not char then continue end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then continue end
+        if isDead(root) then continue end
+        if Config.IgnoreFriends and isFriend(plr.UserId) then continue end
+
+        local rootPos = root.Position
+        local dist = playerRoot and (playerRoot.Position - rootPos).Magnitude or 999
+        if dist > Config.ESPRenderDist then continue end
+
+        count = count + 1
+
+        -- 获取所有部位
+        local parts = {}
+        local headPart = nil
+        for _, child in ipairs(char:GetChildren()) do
+            if child:IsA("BasePart") then
+                table.insert(parts, child)
+                if child.Name == "Head" then
+                    headPart = child
+                end
+            end
+        end
+
+        if #parts == 0 then continue end
+
+        -- 计算完整包裹方框
+        local minX, minY = math.huge, math.huge
+        local maxX, maxY = -math.huge, -math.huge
+        local headPos = nil
+
+        for _, part in ipairs(parts) do
+            local pos, onScreen = worldToScreen(part.Position)
+            if onScreen then
+                if pos.X < minX then minX = pos.X end
+                if pos.Y < minY then minY = pos.Y end
+                if pos.X > maxX then maxX = pos.X end
+                if pos.Y > maxY then maxY = pos.Y end
+            end
+            if part == headPart then
+                headPos = pos
+            end
+        end
+
+        if minX == math.huge or maxX == -math.huge then
+            if headPart then
+                local pos, onScreen = worldToScreen(headPart.Position)
+                if onScreen then
+                    minX = pos.X - 30
+                    maxX = pos.X + 30
+                    minY = pos.Y - 40
+                    maxY = pos.Y + 20
+                    headPos = pos
+                else
+                    continue
+                end
+            else
+                continue
+            end
+        end
+
+        if not headPos and headPart then
+            headPos, _ = worldToScreen(headPart.Position)
+        end
+        if not headPos then
+            headPos = Vector2.new((minX + maxX) / 2, minY)
+        end
+
+        -- 方框边距
+        local padding = 10
+        local topLeft = Vector2.new(minX - padding, minY - padding)
+        local bottomRight = Vector2.new(maxX + padding, maxY + padding)
+
+        local espColor = getEspColor(plr)
+
+        -- 方框（完整包裹全身）
+        if Config.ESPBox then
+            local box = Drawing.new("Square")
+            box.Position = topLeft
+            box.Size = bottomRight - topLeft
+            box.Color = espColor
+            box.Thickness = Config.ESPBoxThickness
+            box.Filled = false
+            box.Transparency = 1
+            box.Visible = true
+            table.insert(espDrawings.boxes, box)
+        end
+
+        -- 天线
+        if Config.ESPLine then
+            local line = Drawing.new("Line")
+            line.From = Vector2.new(screenCenterX, 0)
+            line.To = headPos
+            line.Color = Config.ESPLineColor
+            line.Thickness = Config.ESPLineThickness
+            line.Transparency = 1
+            line.Visible = true
+            table.insert(espDrawings.lines, line)
+        end
+
+        -- 名字
+        if Config.ESPName then
+            local nameText = plr.Name
+            if #nameText > 20 then nameText = nameText:sub(1, 18) .. ".." end
+            local txt = Drawing.new("Text")
+            txt.Text = nameText
+            txt.Position = Vector2.new((minX + maxX) / 2, minY - padding - 16)
+            txt.Color = Config.ESPNameColor
+            txt.Size = Config.ESPNameSize
+            txt.Center = true
+            txt.Outline = true
+            txt.OutlineColor = Color3.fromRGB(0, 0, 0)
+            txt.Transparency = 1
+            txt.Visible = true
+            table.insert(espDrawings.names, txt)
+        end
+
+        -- 距离
+        if Config.ESPDistance then
+            local distText = tostring(math.floor(dist)) .. "m"
+            local txt = Drawing.new("Text")
+            txt.Text = distText
+            txt.Position = Vector2.new((minX + maxX) / 2, maxY + padding + 14)
+            txt.Color = Config.ESPDistanceColor
+            txt.Size = Config.ESPDistanceSize
+            txt.Center = true
+            txt.Outline = true
+            txt.OutlineColor = Color3.fromRGB(0, 0, 0)
+            txt.Transparency = 1
+            txt.Visible = true
+            table.insert(espDrawings.distances, txt)
+        end
+
+        -- 骨骼（像图中那样连接关节）
+        if Config.ESPBone then
+            local joints = {}
+            local boneMap = {
+                Head = "Head",
+                Neck = "UpperTorso",
+                Spine = "LowerTorso",
+                LeftShoulder = "LeftUpperArm",
+                LeftElbow = "LeftLowerArm",
+                LeftWrist = "LeftHand",
+                RightShoulder = "RightUpperArm",
+                RightElbow = "RightLowerArm",
+                RightWrist = "RightHand",
+                LeftHip = "LeftUpperLeg",
+                LeftKnee = "LeftLowerLeg",
+                LeftAnkle = "LeftFoot",
+                RightHip = "RightUpperLeg",
+                RightKnee = "RightLowerLeg",
+                RightAnkle = "RightFoot",
+            }
+            for name, partName in pairs(boneMap) do
+                local part = char:FindFirstChild(partName)
+                if part and part:IsA("BasePart") then
+                    joints[name] = part
+                end
+            end
+            
+            local connections = {
+                {"Head", "Neck"},
+                {"Neck", "Spine"},
+                {"Spine", "LeftShoulder"},
+                {"LeftShoulder", "LeftElbow"},
+                {"LeftElbow", "LeftWrist"},
+                {"Spine", "RightShoulder"},
+                {"RightShoulder", "RightElbow"},
+                {"RightElbow", "RightWrist"},
+                {"Spine", "LeftHip"},
+                {"LeftHip", "LeftKnee"},
+                {"LeftKnee", "LeftAnkle"},
+                {"Spine", "RightHip"},
+                {"RightHip", "RightKnee"},
+                {"RightKnee", "RightAnkle"},
+            }
+            for _, conn in ipairs(connections) do
+                local p1 = joints[conn[1]]
+                local p2 = joints[conn[2]]
+                if p1 and p2 then
+                    local pos1, on1 = worldToScreen(p1.Position)
+                    local pos2, on2 = worldToScreen(p2.Position)
+                    if on1 and on2 then
+                        local line = Drawing.new("Line")
+                        line.From = pos1
+                        line.To = pos2
+                        line.Color = Config.ESPBoneColor
+                        line.Thickness = Config.ESPBoneThickness
+                        line.Transparency = 1
+                        line.Visible = true
+                        table.insert(espDrawings.bones, line)
                     end
                 end
             end
         end
+    end
+
+    if Config.ESPCount then
+        local txt = Drawing.new("Text")
+        txt.Text = "玩家: " .. count
+        txt.Position = Vector2.new(viewportSize.X / 2, 20)
+        txt.Color = Config.ESPCountColor
+        txt.Size = 18
+        txt.Center = true
+        txt.Outline = true
+        txt.OutlineColor = Color3.fromRGB(0, 0, 0)
+        txt.Transparency = 1
+        txt.Visible = true
+        espDrawings.countText = txt
     end
 end
 
@@ -323,7 +606,7 @@ local function notifyAuthorJoined(plrName)
     if authorNotified[plrName] then return end
     authorNotified[plrName] = true
     window:Notify({
-        Title = "👑 作者进入游戏",
+        Title = "作者进入游戏",
         Content = plrName .. " 进入了此游戏！",
         Duration = 8,
     })
@@ -364,12 +647,13 @@ local function CreateUI()
         IgnoreAlerts = true,
     })
 
+    -- RageBot标签页
     local rageTab = window:Tab({
         Title = "RageBot",
         IconThemed = true,
     })
 
-    local enabledToggle = rageTab:Toggle({
+    rageTab:Toggle({
         Title = "RageBot",
         Desc = "启用/禁用自动瞄准射击",
         Value = Config.Enabled,
@@ -381,7 +665,7 @@ local function CreateUI()
     local settingsSection = rageTab:Section({
         Title = "功能设置",
         Box = true,
-        Opened = true,
+        Opened = false,
     })
 
     settingsSection:Toggle({
@@ -425,7 +709,7 @@ local function CreateUI()
     local statsSection = rageTab:Section({
         Title = "实时统计",
         Box = true,
-        Opened = true,
+        Opened = false,
     })
 
     local statsDisplay = statsSection:Paragraph({
@@ -439,51 +723,318 @@ local function CreateUI()
         ),
     })
 
+    -- ESP标签页
     local espTab = window:Tab({
         Title = "ESP",
         IconThemed = true,
     })
 
-    local espToggle = espTab:Toggle({
+    espTab:Toggle({
         Title = "ESP",
-        Desc = "启用/禁用玩家透视",
+        Desc = "启用/禁用ESP透视",
         Value = Config.ESPEnabled,
         Callback = function(value)
             Config.ESPEnabled = value
             toggleESP(value)
-        end,
-    })
-
-    local espSettings = espTab:Section({
-        Title = "ESP设置",
-        Box = true,
-        Opened = true,
-    })
-
-    espSettings:Slider({
-        Title = "透明度",
-        Desc = "ESP方框透明度",
-        Value = {
-            Min = 0.1,
-            Max = 1,
-            Default = Config.ESPTransparency,
-        },
-        Step = 0.05,
-        IsTooltip = true,
-        Callback = function(value)
-            Config.ESPTransparency = value
-            if Config.ESPEnabled then
-                toggleESP(true)
+            if value then
+                updateESP()
             end
         end,
     })
 
-    espSettings:Button({
+    local espGeneral = espTab:Section({
+        Title = "通用设置",
+        Box = true,
+        Opened = false,
+    })
+
+    espGeneral:Slider({
+        Title = "渲染距离",
+        Desc = "ESP显示的最大距离",
+        Value = {
+            Min = 50,
+            Max = 1000,
+            Default = Config.ESPRenderDist,
+        },
+        Step = 10,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPRenderDist = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espGeneral:Toggle({
+        Title = "队伍颜色",
+        Desc = "根据队伍显示不同颜色",
+        Value = Config.ESPTeamColor,
+        Callback = function(value)
+            Config.ESPTeamColor = value
+            if value then
+                Config.ESPColorType = "Team"
+            elseif Config.ESPColorType == "Team" then
+                Config.ESPColorType = "Static"
+            end
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espGeneral:Dropdown({
+        Title = "颜色模式",
+        Desc = "选择ESP颜色风格",
+        Values = {"Static", "Dynamic", "Rainbow", "Team"},
+        Value = Config.ESPColorType,
+        Callback = function(value)
+            Config.ESPColorType = value
+            if value == "Team" then
+                Config.ESPTeamColor = true
+            end
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espGeneral:Slider({
+        Title = "动态速度",
+        Desc = "动态/彩虹颜色变化速度",
+        Value = {
+            Min = 0.1,
+            Max = 5,
+            Default = Config.ESPDynamicSpeed,
+        },
+        Step = 0.1,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPDynamicSpeed = value
+        end,
+    })
+
+    espGeneral:Slider({
+        Title = "更新速度",
+        Desc = "ESP刷新速度（越低越流畅）",
+        Value = {
+            Min = 0.01,
+            Max = 0.2,
+            Default = Config.ESPRenderRate,
+        },
+        Step = 0.005,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPRenderRate = value
+        end,
+    })
+
+    local espVisual = espTab:Section({
+        Title = "视觉元素",
+        Box = true,
+        Opened = false,
+    })
+
+    espVisual:Toggle({
+        Title = "方框",
+        Desc = "显示玩家方框（全身包裹）",
+        Value = Config.ESPBox,
+        Callback = function(value)
+            Config.ESPBox = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Slider({
+        Title = "方框粗细",
+        Desc = "方框边框粗细",
+        Value = {
+            Min = 0.5,
+            Max = 5,
+            Default = Config.ESPBoxThickness,
+        },
+        Step = 0.5,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPBoxThickness = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Colorpicker({
+        Title = "方框颜色",
+        Desc = "静态模式下的方框颜色",
+        Default = Config.ESPBoxColor,
+        Callback = function(value)
+            Config.ESPBoxColor = value
+            if Config.ESPEnabled and Config.ESPColorType == "Static" then updateESP() end
+        end,
+    })
+
+    espVisual:Toggle({
+        Title = "天线",
+        Desc = "从屏幕顶部正中央延伸到玩家",
+        Value = Config.ESPLine,
+        Callback = function(value)
+            Config.ESPLine = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Slider({
+        Title = "天线粗细",
+        Desc = "天线线条粗细",
+        Value = {
+            Min = 0.5,
+            Max = 5,
+            Default = Config.ESPLineThickness,
+        },
+        Step = 0.5,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPLineThickness = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Colorpicker({
+        Title = "天线颜色",
+        Desc = "天线的颜色",
+        Default = Config.ESPLineColor,
+        Callback = function(value)
+            Config.ESPLineColor = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Toggle({
+        Title = "骨骼",
+        Desc = "显示玩家骨骼关节连线",
+        Value = Config.ESPBone,
+        Callback = function(value)
+            Config.ESPBone = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Slider({
+        Title = "骨骼粗细",
+        Desc = "骨骼线条粗细",
+        Value = {
+            Min = 0.5,
+            Max = 5,
+            Default = Config.ESPBoneThickness,
+        },
+        Step = 0.5,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPBoneThickness = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Colorpicker({
+        Title = "骨骼颜色",
+        Desc = "骨骼的颜色",
+        Default = Config.ESPBoneColor,
+        Callback = function(value)
+            Config.ESPBoneColor = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Toggle({
+        Title = "名字显示",
+        Desc = "显示玩家用户名",
+        Value = Config.ESPName,
+        Callback = function(value)
+            Config.ESPName = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Slider({
+        Title = "名字大小",
+        Desc = "名字字体大小",
+        Value = {
+            Min = 8,
+            Max = 24,
+            Default = Config.ESPNameSize,
+        },
+        Step = 1,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPNameSize = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Colorpicker({
+        Title = "名字颜色",
+        Desc = "名字的颜色",
+        Default = Config.ESPNameColor,
+        Callback = function(value)
+            Config.ESPNameColor = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Toggle({
+        Title = "距离显示",
+        Desc = "显示与玩家的距离",
+        Value = Config.ESPDistance,
+        Callback = function(value)
+            Config.ESPDistance = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Slider({
+        Title = "距离大小",
+        Desc = "距离字体大小",
+        Value = {
+            Min = 8,
+            Max = 24,
+            Default = Config.ESPDistanceSize,
+        },
+        Step = 1,
+        IsTooltip = true,
+        Callback = function(value)
+            Config.ESPDistanceSize = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Colorpicker({
+        Title = "距离颜色",
+        Desc = "距离文字颜色",
+        Default = Config.ESPDistanceColor,
+        Callback = function(value)
+            Config.ESPDistanceColor = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Toggle({
+        Title = "人数显示",
+        Desc = "屏幕上方显示玩家数量",
+        Value = Config.ESPCount,
+        Callback = function(value)
+            Config.ESPCount = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Colorpicker({
+        Title = "人数颜色",
+        Desc = "人数文字颜色",
+        Default = Config.ESPCountColor,
+        Callback = function(value)
+            Config.ESPCountColor = value
+            if Config.ESPEnabled then updateESP() end
+        end,
+    })
+
+    espVisual:Button({
         Title = "刷新ESP",
-        Desc = "重新加载所有ESP",
+        Desc = "立即刷新所有ESP元素",
         Callback = function()
             if Config.ESPEnabled then
-                toggleESP(true)
+                updateESP()
                 window:Notify({
                     Title = "ESP",
                     Content = "ESP已刷新",
@@ -501,7 +1052,7 @@ local function CreateUI()
     local uiSection = uiTab:Section({
         Title = "UI设置",
         Box = true,
-        Opened = true,
+        Opened = false,
     })
 
     uiSection:Slider({
@@ -526,8 +1077,8 @@ local function CreateUI()
         Title = "窗口宽度",
         Desc = "调整窗口宽度",
         Value = {
-            Min = 300,
-            Max = 800,
+            Min = 400,
+            Max = 1000,
             Default = CONFIG.WINDOW_WIDTH,
         },
         Step = 10,
@@ -545,8 +1096,8 @@ local function CreateUI()
         Title = "窗口高度",
         Desc = "调整窗口高度",
         Value = {
-            Min = 200,
-            Max = 600,
+            Min = 300,
+            Max = 900,
             Default = CONFIG.WINDOW_HEIGHT,
         },
         Step = 10,
@@ -563,15 +1114,22 @@ local function CreateUI()
     local bgSection = uiTab:Section({
         Title = "自定义背景",
         Box = true,
-        Opened = true,
+        Opened = false,
     })
 
     bgInput = bgSection:Input({
         Title = "背景图链接",
-        Desc = "输入新链接覆盖当前背景图",
+        Desc = "输入新链接后点击下方按钮应用",
         Placeholder = "https://example.com/image.png",
         Value = "",
-        Callback = function(value)
+        Callback = function(value) end,
+    })
+
+    bgSection:Button({
+        Title = "应用背景图",
+        Desc = "使用输入框中的链接更换背景",
+        Callback = function()
+            local value = bgInput and bgInput.Value or ""
             if value and value ~= "" then
                 if window then
                     window:SetBackgroundImage(value)
@@ -582,6 +1140,12 @@ local function CreateUI()
                         Duration = 2,
                     })
                 end
+            else
+                window:Notify({
+                    Title = "错误",
+                    Content = "请输入有效的图片链接",
+                    Duration = 2,
+                })
             end
         end,
     })
@@ -636,7 +1200,7 @@ local function CreateUI()
 
     local statsUpdateTimer = 0
     local friendRefreshTimer = 0
-    local espCheckTimer = 0
+    local espUpdateTimer = 0
 
     RunService.Heartbeat:Connect(function()
         local dt = 0.016
@@ -658,10 +1222,10 @@ local function CreateUI()
             end
         end
         if Config.ESPEnabled then
-            espCheckTimer = espCheckTimer + dt
-            if espCheckTimer >= 2 then
-                espCheckTimer = 0
-                toggleESP(true)
+            espUpdateTimer = espUpdateTimer + dt
+            if espUpdateTimer >= Config.ESPRenderRate then
+                espUpdateTimer = 0
+                updateESP()
             end
         end
         if not Config.Enabled then return end
@@ -680,6 +1244,9 @@ local function CreateUI()
             safeDestroy(data.Att1)
         end
         activeBeams = {}
+        if Config.ESPEnabled then
+            updateESP()
+        end
     end)
 
     refreshFriendsCache()
@@ -687,11 +1254,10 @@ local function CreateUI()
     task.wait(0.5)
     checkAuthorJoin()
     window:SetBackgroundTransparency(Config.UITransparency)
+    updateESP()
 
     return window
 end
 
 pcall(CreateUI)
-
-
 

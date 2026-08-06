@@ -3,6 +3,7 @@
 ]]
 --a
 
+
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 local cloneref = cloneref or function(obj) return obj end
 
@@ -43,7 +44,7 @@ local Config = {
     AttackCount = 0,
     ESPEnabled = false,
     ESPTransparency = 0.5,
-    UITransparency = 0.03,
+    UITransparency = 0.52,
     ESPBox = true,
     ESPBoxColor = Color3.fromRGB(0, 255, 255),
     ESPBoxThickness = 1.5,
@@ -66,6 +67,7 @@ local Config = {
     ESPDynamicSpeed = 1,
     ESPTeamColor = false,
     ESPRenderRate = 0.03,
+    SnowEnabled = true,
 }
 
 local lastAttackTime = 0
@@ -78,9 +80,9 @@ local maxBeams = 50
 local friendsCache = {}
 local espActive = false
 local window = nil
-local authorNotified = {}
 local bgInput = nil
 local espColorHue = 0
+local authorDetected = false
 
 local espDrawings = {
     boxes = {},
@@ -91,11 +93,121 @@ local espDrawings = {
     countText = nil,
 }
 
+-- ==================== 雪花系统（不可点击） ====================
+local snowParticles = {}
+local snowRunning = false
+local snowContainer = nil
+local snowThread = nil
+
 local function safeDestroy(obj)
     if obj and obj.Parent then
         pcall(function() obj:Destroy() end)
     end
 end
+
+local function createSnowParticle()
+    local frame = Instance.new("Frame")
+    local size = math.random(3, 8)
+    frame.Size = UDim2.new(0, size, 0, size)
+    frame.Position = UDim2.new(math.random() / 1.5, 0, math.random() / 2, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    frame.BackgroundTransparency = math.random(30, 70) / 100
+    frame.BorderSizePixel = 0
+    frame.Active = false
+    frame.Selectable = false
+    frame.Parent = snowContainer
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = frame
+
+    local speed = 0.3 + math.random() * 1.5
+    local drift = (math.random() - 0.5) * 1.5
+    local rotationSpeed = (math.random() - 0.5) * 3
+
+    return {
+        Frame = frame,
+        Speed = speed,
+        Drift = drift,
+        RotationSpeed = rotationSpeed,
+    }
+end
+
+local function toggleSnow(enabled)
+    Config.SnowEnabled = enabled
+
+    if not enabled then
+        snowRunning = false
+        if snowThread then
+            task.cancel(snowThread)
+            snowThread = nil
+        end
+        for _, data in ipairs(snowParticles) do
+            safeDestroy(data.Frame)
+        end
+        snowParticles = {}
+        if snowContainer then
+            safeDestroy(snowContainer)
+            snowContainer = nil
+        end
+        return
+    end
+
+    if not window or not window.UIElements or not window.UIElements.Main then
+        return
+    end
+
+    if snowContainer then
+        safeDestroy(snowContainer)
+        snowContainer = nil
+        snowParticles = {}
+    end
+
+    snowContainer = Instance.new("Frame")
+    snowContainer.Name = "SnowContainer"
+    snowContainer.Size = UDim2.new(1, 0, 1, 0)
+    snowContainer.BackgroundTransparency = 1
+    snowContainer.ClipsDescendants = true
+    snowContainer.ZIndex = 0
+    snowContainer.Active = false
+    snowContainer.Selectable = false
+    snowContainer.Parent = window.UIElements.Main
+
+    for i = 1, 60 do
+        local particle = createSnowParticle()
+        table.insert(snowParticles, particle)
+    end
+
+    snowRunning = true
+
+    if snowThread then
+        task.cancel(snowThread)
+        snowThread = nil
+    end
+
+    snowThread = task.spawn(function()
+        while snowRunning do
+            for _, data in ipairs(snowParticles) do
+                if data.Frame and data.Frame.Parent then
+                    local x = data.Frame.Position.X.Scale + data.Drift * 0.002
+                    local y = data.Frame.Position.Y.Scale + 0.005 * data.Speed
+
+                    if y > 1 then
+                        y = 0
+                        x = math.random() / 1.5
+                    end
+                    if x > 1 then x = 0 end
+                    if x < 0 then x = 1 end
+
+                    data.Frame.Position = UDim2.new(x, 0, y, 0)
+                    data.Frame.Rotation = data.Frame.Rotation + data.RotationSpeed
+                end
+            end
+            task.wait(0.05)
+        end
+    end)
+end
+-- ==================== 雪花系统结束 ====================
 
 local beamFolder = Instance.new("Folder")
 beamFolder.Name = "BulletTracers"
@@ -396,7 +508,6 @@ local function updateESP()
 
         count = count + 1
 
-        -- 获取所有部位
         local parts = {}
         local headPart = nil
         for _, child in ipairs(char:GetChildren()) do
@@ -410,7 +521,6 @@ local function updateESP()
 
         if #parts == 0 then continue end
 
-        -- 计算完整包裹方框
         local minX, minY = math.huge, math.huge
         local maxX, maxY = -math.huge, -math.huge
         local headPos = nil
@@ -452,14 +562,12 @@ local function updateESP()
             headPos = Vector2.new((minX + maxX) / 2, minY)
         end
 
-        -- 方框边距
         local padding = 10
         local topLeft = Vector2.new(minX - padding, minY - padding)
         local bottomRight = Vector2.new(maxX + padding, maxY + padding)
 
         local espColor = getEspColor(plr)
 
-        -- 方框（完整包裹全身）
         if Config.ESPBox then
             local box = Drawing.new("Square")
             box.Position = topLeft
@@ -472,7 +580,6 @@ local function updateESP()
             table.insert(espDrawings.boxes, box)
         end
 
-        -- 天线
         if Config.ESPLine then
             local line = Drawing.new("Line")
             line.From = Vector2.new(screenCenterX, 0)
@@ -484,7 +591,6 @@ local function updateESP()
             table.insert(espDrawings.lines, line)
         end
 
-        -- 名字
         if Config.ESPName then
             local nameText = plr.Name
             if #nameText > 20 then nameText = nameText:sub(1, 18) .. ".." end
@@ -501,7 +607,6 @@ local function updateESP()
             table.insert(espDrawings.names, txt)
         end
 
-        -- 距离
         if Config.ESPDistance then
             local distText = tostring(math.floor(dist)) .. "m"
             local txt = Drawing.new("Text")
@@ -517,7 +622,6 @@ local function updateESP()
             table.insert(espDrawings.distances, txt)
         end
 
-        -- 骨骼（像图中那样连接关节）
         if Config.ESPBone then
             local joints = {}
             local boneMap = {
@@ -596,35 +700,63 @@ local function updateESP()
     end
 end
 
-local AUTHOR_NAME = "hsuhsb213211"
-
-local function notifyAuthorJoined(plrName)
-    if not window then
-        task.wait(0.5)
-        if not window then return end
+-- ★★★ 检测特定用户名进入游戏 ★★★
+local function checkAuthorJoin(name)
+    local prefixes = {"hsu", "czc", "adf"}
+    local lowerName = string.lower(name)
+    for _, prefix in ipairs(prefixes) do
+        if string.sub(lowerName, 1, #prefix) == prefix then
+            return true
+        end
     end
-    if authorNotified[plrName] then return end
-    authorNotified[plrName] = true
-    window:Notify({
-        Title = "作者进入游戏",
-        Content = plrName .. " 进入了此游戏！",
-        Duration = 8,
-    })
+    return false
 end
 
-local function checkAuthorJoin()
+-- ★★★ 循环发送消息（只在检测到作者后启动） ★★★
+local function startMessageLoop()
+    local function sendAuthorMessage(msg)
+        local Event = game:GetService("ReplicatedStorage").Remotes.Chat.ServerChatMessage
+        pcall(function()
+            firesignal(Event.OnClientEvent, msg, nil, true)
+        end)
+    end
+
+    task.spawn(function()
+        local messages = {
+            "dyk:如果喜欢做我做的脚本的话可以加我的q群目前没有喵",
+            "脚本为缝合me也不怎么会做脚本喵",
+            "如果觉得我脚本很垃圾的话就把me脚本从你的粘贴板里消失吧喵"
+        }
+        
+        -- 先发送进入消息
+        sendAuthorMessage("czc进来一起玩了喵")
+        
+        -- 然后循环发送
+        while true do
+            local delayTime = math.random(35, 50)
+            task.wait(delayTime)
+            local selected = messages[math.random(1, #messages)]
+            sendAuthorMessage(selected)
+        end
+    end)
+end
+
+-- ★★★ 检测当前已在游戏中的玩家 ★★★
+task.spawn(function()
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr.Name:lower() == AUTHOR_NAME:lower() then
-            notifyAuthorJoined(plr.Name)
+        if plr ~= player and checkAuthorJoin(plr.Name) then
+            authorDetected = true
+            startMessageLoop()
             break
         end
     end
-end
+end)
 
+-- ★★★ 监听新玩家加入 ★★★
 Players.PlayerAdded:Connect(function(plr)
-    if plr.Name:lower() == AUTHOR_NAME:lower() then
-        task.wait(0.5)
-        notifyAuthorJoined(plr.Name)
+    if plr ~= player and checkAuthorJoin(plr.Name) and not authorDetected then
+        authorDetected = true
+        startMessageLoop()
     end
 end)
 
@@ -646,6 +778,11 @@ local function CreateUI()
         KeySystem = nil,
         IgnoreAlerts = true,
     })
+
+    task.wait(0.1)
+    if window then
+        window:SetBackgroundImageTransparency(Config.UITransparency)
+    end
 
     -- RageBot标签页
     local rageTab = window:Tab({
@@ -1057,10 +1194,10 @@ local function CreateUI()
 
     uiSection:Slider({
         Title = "UI透明度",
-        Desc = "调整UI背景透明度",
+        Desc = "调整UI背景透明度（背景图同步变化）",
         Value = {
             Min = 0,
-            Max = 0.5,
+            Max = 0.8,
             Default = Config.UITransparency,
         },
         Step = 0.01,
@@ -1069,6 +1206,7 @@ local function CreateUI()
             Config.UITransparency = value
             if window then
                 window:SetBackgroundTransparency(value)
+                window:SetBackgroundImageTransparency(value)
             end
         end,
     })
@@ -1111,6 +1249,15 @@ local function CreateUI()
         end,
     })
 
+    uiSection:Toggle({
+        Title = "雪花效果",
+        Desc = "显示飘雪特效",
+        Value = Config.SnowEnabled,
+        Callback = function(value)
+            toggleSnow(value)
+        end,
+    })
+
     local bgSection = uiTab:Section({
         Title = "自定义背景",
         Box = true,
@@ -1133,7 +1280,7 @@ local function CreateUI()
             if value and value ~= "" then
                 if window then
                     window:SetBackgroundImage(value)
-                    window:SetBackgroundImageTransparency(CONFIG.BG_TRANSPARENCY)
+                    window:SetBackgroundImageTransparency(Config.UITransparency)
                     window:Notify({
                         Title = "背景已更新",
                         Content = "已更换为用户自定义背景图",
@@ -1159,7 +1306,7 @@ local function CreateUI()
             end
             if window then
                 window:SetBackgroundImage(DEFAULT_BG_IMAGE)
-                window:SetBackgroundImageTransparency(CONFIG.BG_TRANSPARENCY)
+                window:SetBackgroundImageTransparency(Config.UITransparency)
                 window:Notify({
                     Title = "背景已恢复",
                     Content = "已恢复默认背景图",
@@ -1178,6 +1325,7 @@ local function CreateUI()
             end
             if window then
                 window:SetBackgroundImage("")
+                window:SetBackgroundImageTransparency(Config.UITransparency)
                 window:Notify({
                     Title = "背景已清除",
                     Content = "已切换为纯色背景",
@@ -1201,6 +1349,13 @@ local function CreateUI()
     local statsUpdateTimer = 0
     local friendRefreshTimer = 0
     local espUpdateTimer = 0
+
+    task.spawn(function()
+        task.wait(0.5)
+        if Config.SnowEnabled then
+            toggleSnow(true)
+        end
+    end)
 
     RunService.Heartbeat:Connect(function()
         local dt = 0.016
@@ -1252,12 +1407,15 @@ local function CreateUI()
     refreshFriendsCache()
     updateStatsDisplay()
     task.wait(0.5)
-    checkAuthorJoin()
     window:SetBackgroundTransparency(Config.UITransparency)
+    window:SetBackgroundImageTransparency(Config.UITransparency)
     updateESP()
 
     return window
 end
 
 pcall(CreateUI)
+                            
 
+                                        })
+                    

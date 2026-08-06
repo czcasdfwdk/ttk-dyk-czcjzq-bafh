@@ -3,7 +3,6 @@
 ]]
 --a
 
-
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 local cloneref = cloneref or function(obj) return obj end
 
@@ -1415,7 +1414,4 @@ local function CreateUI()
 end
 
 pcall(CreateUI)
-                            
 
-                                        })
-                    
